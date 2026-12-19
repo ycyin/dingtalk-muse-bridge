@@ -1,0 +1,9 @@
+# Credentials and runtime state — never commit
+data/config.json
+data/card.json
+data/owner.json
+state/
+venv/
+__pycache__/
+*.pyc
+*.log
