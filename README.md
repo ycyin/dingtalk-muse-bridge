@@ -5,19 +5,44 @@
 走钉钉官方企业内部应用机器人 + Stream 长连接：不用公网 IP、不用内网穿透、
 不用扫码续登录。你在钉钉单聊机器人，它秒回；群里 @ 它也能回。
 
-回复走钉钉 AI 流式卡片：消息一到立刻出一张「正在生成中」卡片，
-回复生成完原地更新成正文（带你的提问 query）；建卡失败自动回退普通
-Markdown 消息，不丢回复。
+回复展示形式由 `data/config.json` 配置（见第四步，兼容旧配置：
+不写新字段时行为不变）：
+
+两种模式标签一致：消息一到先在你的原消息上打一个表情标签，
+回复发完撤掉它并打完成标签（`POST /v1.0/robot/emotion/reply` /
+`.../recall`）。标签文字也是配置项：`"processing_reaction"`
+（收到时打，默认 `"处理中"`）和 `"done_reaction"`（回复完打，
+默认 `"OK"`），任一设为 `""` 即关闭对应标签；不写这两个字段
+时用默认值，旧配置行为不变。
+
+- `"use_card": true`（默认）：走钉钉 AI 流式卡片，消息一到立刻出
+  一张「正在生成中」卡片，回复生成完原地更新成正文（带你的提问
+  query），撤掉处理中标签并打完成标签表示完成；会话
+  列表摘要保持通用的「交互卡片消息」（原因见下方踩坑）。建卡
+  失败自动回退普通消息，不丢回复。
+- `"use_card": false`：不建卡，回复生成完直接发一条普通消息，
+  格式由 `"reply_format"` 决定：`"markdown"`（默认，保留排版；
+  Markdown 标题取回复正文的一行摘要，会话列表摘要因此显示回复
+  内容而非固定标题）或 `"text"`（纯文本，会话列表摘要直接显示
+  正文）。注意钉钉没有可原地更新的流式纯文本消息，非卡片模式
+  是一次性整条发出；真流式原地更新只有 AI 卡片。
+
+配置每条消息都会重新读取，改完对下一条消息生效，不用重启
+listener。已建出的卡片即使刚关掉 `use_card` 也会被正常更新
+完成，不会留一张卡住的「正在生成中」。
 
 ## 原理
 
 ```
 你在钉钉发消息
   → 钉钉 Stream 长连接推给 listener.py（官方 dingtalk-stream SDK）
-  → listener 立刻建「正在生成中」AI 卡片，消息写入 state/pending.json 队列
+  → listener 按 config.json 的 use_card 决定是否立刻建「正在生成中」
+     AI 卡片（false 则不建），消息写入 state/pending.json 队列
+     （条目带 use_card / reply_mode）
   → Muse hook（每约 5 秒轮询）发现队列，唤醒 worker
-  → worker 组织回复，调用 reply.py --card <id> 原地更新卡片正文
-     （卡片更新失败则回退 sessionWebhook 普通 Markdown）
+  → worker 组织回复，调用 reply.py：有卡片就 --card <id> 原地更新
+     正文（失败回退 sessionWebhook）；无卡片就直接经 sessionWebhook
+     发一条 reply_format 指定的 Markdown/纯文本消息
 ```
 
 只有主人白名单（`data/owner.json`）里的人能唤醒 Muse；名单外消息
@@ -59,7 +84,9 @@ Markdown 消息，不丢回复。
 
 ## 第三步：建 AI 卡片模板（可选，但强烈推荐）
 
-不建模板也能用：回复走普通 Markdown，只是没有「正在生成中」卡片。
+不建模板也能用：回复走普通 Markdown，只是没有「正在生成中」卡片；
+或者在 `data/config.json` 里设 `"use_card": false` 主动不用卡片
+（`reply_format` 还可选纯文本 `"text"`）。
 要卡片，按下面建模板，变量名必须与代码一致：
 
 1. 钉钉开放平台 → 「开放能力 → 模板管理 → 创建模板」，
@@ -95,6 +122,11 @@ venv/bin/pip install -r requirements.txt
 cp data/config.example.json data/config.json
 chmod 600 data/config.json
 # 编辑 data/config.json，填 client_id / client_secret
+# use_card 默认 true（AI 卡片）；改 false 则直接回普通消息，
+# reply_format 选 "markdown"（默认）或 "text"（纯文本）。
+# processing_reaction / done_reaction 是收到/回复完打的标签文字
+# （默认 "处理中" / "OK"，设 "" 关闭对应标签）。
+# 旧配置不写这些字段也完全兼容，默认就是卡片模式 + 默认标签。
 
 # 用卡片的话再填模板 ID
 cp data/card.example.json data/card.json
@@ -126,12 +158,12 @@ chmod 600 data/card.json
 
 | 文件 | 作用 |
 |---|---|
-| `listener.py` | Stream 长连接收消息 → 建卡 → 入队 `state/pending.json` |
-| `card.py` | AI 卡片建卡/完成更新（含流式写正文） |
-| `reply.py` | 回复入口：优先原地更新卡片，失败回退 sessionWebhook |
+| `listener.py` | Stream 长连接收消息 → 按配置建卡或不建 → 入队 `state/pending.json` |
+| `card.py` | AI 卡片建卡/完成更新（含流式写正文）+ `use_card`/`reply_format`/标签配置解析 |
+| `reply.py` | 回复入口：有卡片原地更新（失败回退），无卡片直接发 Markdown/纯文本 |
 | `bind.py` | 打开 10 分钟主人绑定窗口 |
-| `data/config.json` | 凭证（0600，永不提交） |
-| `data/card.json` | 卡片模板 ID（不配则不用卡片） |
+| `data/config.json` | 凭证 + `use_card`/`reply_format`/`processing_reaction`/`done_reaction` 配置（0600，永不提交） |
+| `data/card.json` | 卡片模板 ID（`use_card: true` 时需要；不配则回退普通消息） |
 | `data/owner.json` | 主人白名单（绑定后生成） |
 | `examples/muse-hook/` | Muse hook 轮询脚本 + prompt 模板 |
 
@@ -141,11 +173,35 @@ chmod 600 data/card.json
   普通的卡片实例更新（`PUT /v1.0/card/instances`）只能写
   query/progress 等普通变量，写不进流式组件——接口还返回成功。
   正文必须走流式接口 `PUT /v1.0/card/streaming`
-  （`key="content"`、`isFull=true`、`isFinalize=true`）。
+  （`key="content"`、`isFull=true`、`isFinalize=false`）。
   本桥 `card.py` 的 `finish_card` 已按此实现。
 - **cardParamMap 的值必须全是字符串**：数字、数组、对象都要
   JSON 编码成字符串再传，代码里已统一处理。
-- **完成态先普通更新、再流式 finalize**：顺序反了会被终态锁定。
+- **收尾顺序：先流式写正文、最后普通更新完成态**：与官方 SDK 的
+  `ai_streaming` → `ai_finish` 一致。
+- **会话列表摘要：`lastMessageI18n` 在本应用上恒 503，完成信号改
+  用原消息上的 OK 表情**：文档上列表摘要读 space model 的 `lastMessageI18n`，但
+  2026-12-20 实测 15 种写法（`zh_CN` / `zh_CN+en_US` / `zh-CN` /
+  `zh+en` / `default`、纯 ASCII 摘要、双 space model、两步
+  建卡+投放、`searchSupport`、`notification.alertContent`、去掉
+  `supportForward`/`userId`/`robotCode`/`callbackType`、小写
+  space id）建卡全返回 503 `ServiceUnavailable`；传字符串而非
+  map 时返回 400 `InvalidlastMessageI18n`，说明格式没错、是服务
+  端不接受。完成时用「新增或者更新卡片的场域信息」
+  （`PUT /v1.0/card/instances/spaces`，只能 PUT、POST 返回 404）
+  带 `lastMessageI18n` 同样 503。所以本桥不再发送
+  `lastMessageI18n`（只会拖慢建卡）：列表摘要始终是通用的
+  「交互卡片消息」；卡片 `lastMessage` 变量按「生成中=问题、
+  完成=已完成：问题」写（模板绑了就生效）。曾用补发纯文本
+  「已完成：问题」改列表摘要，太丑已撤掉；现在回答完成时
+  `reply.py` 调 `POST /v1.0/robot/emotion/reply`
+  （`emotionType=2` 自定义文字表情，`emotionId=2659900`、
+  `backgroundId=im_bg_1`，需原消息的 `openMsgId` +
+  `openConversationId`，建卡时暂存）给你的原消息打「OK」。
+  应用/模板权限
+  变更后可重新探活 `lastMessageI18n`。改建卡逻辑后记得重启
+  listener（它常驻导入 `card.py`），回复侧每条消息新进程、无需
+  重启。
 - **单聊投递参数**：`openSpaceId=dtv1.card//IM_ROBOT.<staffId>`，
   `userIdType=1`（staffId），`robotCode` 就是应用的 ClientId。
 - **sessionWebhook 会过期**：回复失败先看是不是 webhook 过期，

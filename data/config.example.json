@@ -1,4 +1,8 @@
 {
   "client_id": "<应用 ClientId / AppKey>",
-  "client_secret": "<应用 ClientSecret / AppSecret>"
+  "client_secret": "<应用 ClientSecret / AppSecret>",
+  "use_card": true,
+  "reply_format": "markdown",
+  "processing_reaction": "处理中",
+  "done_reaction": "OK"
 }

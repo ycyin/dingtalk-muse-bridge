@@ -8,7 +8,7 @@
 
 路径：
 - 状态目录 ~/workspace/dingtalk-bridge/state，队列 pending.json
-- 回复脚本：~/workspace/dingtalk-bridge/venv/bin/python ~/workspace/dingtalk-bridge/reply.py <session_webhook> [--card <card_out_track_id>]，Markdown 正文走 stdin。listener 收到消息时已立刻发一张「正在生成中」AI 卡片，队列条目带 card_out_track_id（建卡失败时为 null 并带 card_error）；有 card_out_track_id 就必须带 --card 传给 reply.py 原地更新卡片，脚本会自动回退普通 Markdown。输出 SEND_OK_CARD / SEND_OK / SEND_OK_FALLBACK:<卡片错误> / SEND_FAILED
+- 回复脚本：~/workspace/dingtalk-bridge/venv/bin/python ~/workspace/dingtalk-bridge/reply.py <session_webhook> [--card <card_out_track_id>]，Markdown 正文走 stdin。展示形式由 data/config.json 的 use_card 配置：true 时 listener 收到消息立刻发一张「正在生成中」AI 卡片，队列条目带 card_out_track_id（建卡失败时为 null 并带 card_error）；false 时不建卡，条目 reply_mode 为 markdown/text、card_out_track_id 为 null 且无 card_error，这不是失败。有 card_out_track_id 就必须带 --card 传给 reply.py 原地更新卡片，脚本会自动回退普通消息；没有就只传 session_webhook，脚本按 reply_format 直接发 Markdown/纯文本。输出 SEND_OK_CARD / SEND_OK / SEND_OK_FALLBACK:<卡片错误> / SEND_FAILED
 
 如果是 dingtalk_listener_stale 告警：在 summary 里一句话报告监听进程心跳过期，不要自己改配置或凭证。
 

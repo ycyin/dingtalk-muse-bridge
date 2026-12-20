@@ -13,12 +13,19 @@
    聊天里发 Secret，也不要把凭证写进记忆或复述出来。
 4. 问用户要不要 AI 流式卡片。要的话引导他按 README 第三步建模板
    （变量名必须一致，`content` 必须是 AI 流式文本组件），把模板 ID
-   填进 `data/card.json`。
+   填进 `data/card.json`（`data/config.json` 里 `use_card` 默认
+   true）。不要卡片就在 `data/config.json` 设 `"use_card": false`，
+   直接回普通消息，`reply_format` 可选 `"markdown"`（默认）或
+   纯文本 `"text"`；改配置对下一条消息生效、不用重启。旧配置
+   不写这两个字段时默认卡片模式，向后兼容。收到/回复完打在用户
+   原消息上的标签文字同理可配：`processing_reaction`（默认
+   `"处理中"`）、`done_reaction`（默认 `"OK"`），设 `""` 关闭
+   对应标签；不写则用默认值。
 5. 建 venv 装依赖，注册 `examples/muse-hook/dingtalk-watch.sh` 为
    Muse 事件 hook（轮询约 5 秒，prompt 用同目录 `hook-prompt.md`）。
 6. 跑 `bind.py` 打开 10 分钟绑定窗口，让用户在钉钉给机器人发一句话
-   完成主人绑定，并实测一条完整回复（卡片先「正在生成中」、后原地
-   更新正文；或普通 Markdown）。
+   完成主人绑定，并实测一条完整回复（卡片模式先「正在生成中」、
+   后原地更新正文；非卡片模式直接收到一条 Markdown/纯文本）。
 7. 实测通过后告诉用户结果和日常注意事项：群里只能收 @ 消息、
    机器人只能进组织内群、凭证不要再给别的服务同时用。
 

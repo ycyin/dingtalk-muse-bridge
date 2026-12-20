@@ -94,14 +94,43 @@ class Handler(ChatbotHandler):
             if isinstance(queued, list) and any(
                     e.get("message_id") == message_id for e in queued):
                 return AckMessage.STATUS_OK, "OK"
-            # Immediately deliver a "正在生成中" AI card; the reply worker
-            # updates it in place. Failure -> plain webhook fallback.
-            card_id, card_error = await asyncio.to_thread(
-                card_mod.create_card, msg.conversation_type,
-                getattr(msg, "conversation_id", None), sender,
-                msg.sender_nick, message_id, text)
-            print(f"CARD:{'OK' if card_id else 'FAILED:' + str(card_error)}",
-                  flush=True)
+            # Display mode is config-driven (data/config.json use_card,
+            # default true for backward compatibility) and re-read per
+            # message, so toggling needs no listener restart. Card mode
+            # immediately delivers a "正在生成中" AI card that the reply
+            # worker updates in place; non-card mode creates nothing and
+            # the worker replies with one direct text/Markdown message
+            # via the session webhook. Card failure -> webhook fallback.
+            settings = card_mod.reply_settings()
+            reactions = card_mod.reaction_settings()
+            # Processing tag on the user's message as soon as it is
+            # received (owner request 2026-12-20; text configurable
+            # via processing_reaction, "" disables); reply.py recalls
+            # it and puts the done_reaction tag once the reply is
+            # delivered. Failure only loses the tag, never the message.
+            reaction_error = await asyncio.to_thread(
+                card_mod.add_reaction, message_id,
+                getattr(msg, "conversation_id", None),
+                reactions["processing_reaction"])
+            if not reactions["processing_reaction"]:
+                print("REACTION:SKIPPED processing_reaction disabled",
+                      flush=True)
+            else:
+                print(f"REACTION:{'OK' if not reaction_error else 'FAILED:' + str(reaction_error)}",
+                      flush=True)
+            if settings["use_card"]:
+                card_id, card_error = await asyncio.to_thread(
+                    card_mod.create_card, msg.conversation_type,
+                    getattr(msg, "conversation_id", None), sender,
+                    msg.sender_nick, message_id, text,
+                    reactions["processing_reaction"],
+                    reactions["done_reaction"])
+                print(f"CARD:{'OK' if card_id else 'FAILED:' + str(card_error)}",
+                      flush=True)
+            else:
+                card_id, card_error = None, None
+                print(f"CARD:SKIPPED reply_mode={settings['reply_mode']}",
+                      flush=True)
             entry = {
                 "message_id": message_id,
                 "sender_id": sender,
@@ -113,6 +142,11 @@ class Handler(ChatbotHandler):
                 "session_webhook_expired_time": msg.session_webhook_expired_time,
                 "card_out_track_id": card_id,
                 "card_error": card_error,
+                "use_card": settings["use_card"],
+                "reply_mode": settings["reply_mode"],
+                "processing_reaction": reactions["processing_reaction"],
+                "done_reaction": reactions["done_reaction"],
+                "processing_reaction_error": reaction_error,
                 "ts": int(time.time()),
             }
             queue_message(entry)
